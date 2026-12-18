@@ -78,6 +78,7 @@ public class WifiUriParser {
     static final String SECURITY_SAE = "SAE";
 
     private static final String SECURITY_ADB = "ADB";
+    private static final String SECURITY_EAP_MARKER = "EAP";
 
     private WifiUriParser() {}
 
@@ -341,6 +342,11 @@ public class WifiUriParser {
                             SecurityParams.createSecurityParamsBySecurityType(
                                     WifiConfiguration.SECURITY_TYPE_OWE)));
             return wifiConfiguration;
+        }
+
+        // Enterprise security is not supported, should not treat it as WPA-PSK
+        if (security.contains(SECURITY_EAP_MARKER)) {
+            throw new IllegalArgumentException("Unsupported security");
         }
 
         if (security.startsWith(SECURITY_WEP)) {
