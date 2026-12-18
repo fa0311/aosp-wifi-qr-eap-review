@@ -48,6 +48,14 @@ import java.util.regex.Pattern;
  * ignored if T is "nopass" (in which case it may be omitted). Enclose in double quotes if it is an
  * ASCII name, but could be interpreted as hex (i.e. "ABCD") H true Optional. True if the network
  * SSID is hidden.
+ *
+ * <p>ZXing reader library's format for WPA2 enterprise (EAP) networks is supported as well:
+ *
+ * <p>WIFI:T:WPA2-EAP;S:mynetwork;E:PEAP;PH2:MSCHAPV2;A:anonymous;I:myname;P:mypass;;
+ *
+ * <p>where E is the EAP method (PEAP, TTLS or PWD), PH2 is the optional phase 2 method (NONE, PAP,
+ * MSCHAP, MSCHAPV2 or GTC), A is the optional anonymous identity, I is the identity and P is the
+ * password. Trust On First Use is enabled when the EAP method uses a server certificate.
  * @hide
  */
 @FlaggedApi(Flags.FLAG_ANDROID_V_WIFI_API)
@@ -67,6 +75,10 @@ public class WifiUriParser {
     static final String PREFIX_ZXING_PASSWORD = "P:";
     static final String PREFIX_ZXING_HIDDEN_SSID = "H:";
     static final String PREFIX_ZXING_TRANSITION_DISABLE = "R:";
+    static final String PREFIX_ZXING_EAP_METHOD = "E:";
+    static final String PREFIX_ZXING_PHASE2_METHOD = "PH2:";
+    static final String PREFIX_ZXING_IDENTITY = "I:";
+    static final String PREFIX_ZXING_ANONYMOUS_IDENTITY = "A:";
 
     static final String DELIMITER_QR_CODE = ";";
     static final char URI_DELIMITER_CHAR = ';';
@@ -76,9 +88,20 @@ public class WifiUriParser {
     static final String SECURITY_WEP = "WEP";
     static final String SECURITY_WPA_PSK = "WPA";
     static final String SECURITY_SAE = "SAE";
+    static final String SECURITY_WPA2_EAP = "WPA2-EAP";
 
     private static final String SECURITY_ADB = "ADB";
     private static final String SECURITY_EAP_MARKER = "EAP";
+
+    private static final String EAP_METHOD_PEAP = "PEAP";
+    private static final String EAP_METHOD_TTLS = "TTLS";
+    private static final String EAP_METHOD_PWD = "PWD";
+
+    private static final String PHASE2_METHOD_NONE = "NONE";
+    private static final String PHASE2_METHOD_PAP = "PAP";
+    private static final String PHASE2_METHOD_MSCHAP = "MSCHAP";
+    private static final String PHASE2_METHOD_MSCHAPV2 = "MSCHAPV2";
+    private static final String PHASE2_METHOD_GTC = "GTC";
 
     private WifiUriParser() {}
 
@@ -136,6 +159,10 @@ public class WifiUriParser {
         String password = null;
         String hiddenSsidString = null;
         String transitionDisabledValue = null;
+        String eapMethod = null;
+        String phase2Method = null;
+        String identity = null;
+        String anonymousIdentity = null;
         if (mockableIsFlagNewUriParsingForEscapeCharacterEnabled()) {
             String wifiQr = uri.substring(PREFIX_ZXING_WIFI_NETWORK_CONFIG.length());
             Pair<Integer, String> zxingUriElement;
@@ -166,6 +193,25 @@ public class WifiUriParser {
                     transitionDisabledValue = zxingUriElement.second;
                     start = start + zxingUriElement.first
                             + PREFIX_ZXING_TRANSITION_DISABLE.length();
+                } else if (value.startsWith(PREFIX_ZXING_EAP_METHOD)) {
+                    zxingUriElement = getZxingUriElement(value, PREFIX_ZXING_EAP_METHOD);
+                    eapMethod = zxingUriElement.second;
+                    start = start + zxingUriElement.first + PREFIX_ZXING_EAP_METHOD.length();
+                } else if (value.startsWith(PREFIX_ZXING_PHASE2_METHOD)) {
+                    zxingUriElement = getZxingUriElement(value, PREFIX_ZXING_PHASE2_METHOD);
+                    phase2Method = zxingUriElement.second;
+                    start = start + zxingUriElement.first
+                            + PREFIX_ZXING_PHASE2_METHOD.length();
+                } else if (value.startsWith(PREFIX_ZXING_IDENTITY)) {
+                    zxingUriElement = getZxingUriElement(value, PREFIX_ZXING_IDENTITY);
+                    identity = zxingUriElement.second;
+                    start = start + zxingUriElement.first + PREFIX_ZXING_IDENTITY.length();
+                } else if (value.startsWith(PREFIX_ZXING_ANONYMOUS_IDENTITY)) {
+                    zxingUriElement = getZxingUriElement(value,
+                            PREFIX_ZXING_ANONYMOUS_IDENTITY);
+                    anonymousIdentity = zxingUriElement.second;
+                    start = start + zxingUriElement.first
+                            + PREFIX_ZXING_ANONYMOUS_IDENTITY.length();
                 } else if (Character.isWhitespace(ch) || ch == URI_DELIMITER_CHAR) {
                     // Skip space and DELIMITER_QR_CODE in URI when detecting prefix
                     start++;
@@ -185,15 +231,29 @@ public class WifiUriParser {
             hiddenSsidString = getValueOrNull(keyValueList, PREFIX_ZXING_HIDDEN_SSID);
             transitionDisabledValue = getValueOrNull(keyValueList,
                     PREFIX_ZXING_TRANSITION_DISABLE);
+            eapMethod = getValueOrNull(keyValueList, PREFIX_ZXING_EAP_METHOD);
+            phase2Method = getValueOrNull(keyValueList, PREFIX_ZXING_PHASE2_METHOD);
+            identity = getValueOrNull(keyValueList, PREFIX_ZXING_IDENTITY);
+            anonymousIdentity = getValueOrNull(keyValueList, PREFIX_ZXING_ANONYMOUS_IDENTITY);
 
             // "\", ";", "," and ":" are escaped with a backslash "\", should remove at first
             security = removeBackSlash(security);
             ssid = removeBackSlash(ssid);
             password = removeBackSlash(password);
+            identity = removeBackSlash(identity);
+            anonymousIdentity = removeBackSlash(anonymousIdentity);
         }
         boolean hiddenSsid = "true".equalsIgnoreCase(hiddenSsidString);
         boolean isTransitionDisabled = "1".equalsIgnoreCase(transitionDisabledValue);
-        if (isValidConfig(security, ssid, password)) {
+        if (SECURITY_WPA2_EAP.equals(security)) {
+            // "H:" was used for the phase 2 method in the past, see ZXing's WifiResultParser
+            if (TextUtils.isEmpty(phase2Method) && !TextUtils.isEmpty(hiddenSsidString)
+                    && !hiddenSsid && !"false".equalsIgnoreCase(hiddenSsidString)) {
+                phase2Method = hiddenSsidString;
+            }
+            config = generateEnterpriseWifiConfiguration(ssid, password, hiddenSsid, eapMethod,
+                    phase2Method, identity, anonymousIdentity);
+        } else if (isValidConfig(security, ssid, password)) {
             config = generateWifiConfiguration(
                         security, ssid, password, hiddenSsid, WifiConfiguration.INVALID_NETWORK_ID,
                         isTransitionDisabled);
@@ -344,7 +404,7 @@ public class WifiUriParser {
             return wifiConfiguration;
         }
 
-        // Enterprise security is not supported, should not treat it as WPA-PSK
+        // Only WPA2-EAP is supported, should not treat other enterprise security as WPA-PSK
         if (security.contains(SECURITY_EAP_MARKER)) {
             throw new IllegalArgumentException("Unsupported security");
         }
@@ -394,5 +454,65 @@ public class WifiUriParser {
         }
 
         return wifiConfiguration;
+    }
+
+    /** Generates WifiConfiguration of WPA2 enterprise (EAP) network from parsing result */
+    private static WifiConfiguration generateEnterpriseWifiConfiguration(
+            String ssid, String password, boolean hiddenSsid, String eapMethod,
+            String phase2Method, String identity, String anonymousIdentity) {
+        if (TextUtils.isEmpty(ssid)) {
+            throw new IllegalArgumentException("Invalid format, SSID is empty");
+        }
+        if (TextUtils.isEmpty(identity) || TextUtils.isEmpty(password)) {
+            throw new IllegalArgumentException("Invalid format, identity or password is empty");
+        }
+
+        final WifiEnterpriseConfig enterpriseConfig = new WifiEnterpriseConfig();
+        final int eap = parseEapMethod(eapMethod);
+        enterpriseConfig.setEapMethod(eap);
+        if (eap != WifiEnterpriseConfig.Eap.PWD) {
+            enterpriseConfig.setPhase2Method(parsePhase2Method(phase2Method));
+        }
+        enterpriseConfig.setIdentity(identity);
+        enterpriseConfig.setAnonymousIdentity(anonymousIdentity);
+        enterpriseConfig.setPassword(password);
+        if (enterpriseConfig.isEapMethodServerCertUsed()) {
+            // No CA certificate in the uri, the user approves the server certificate instead
+            enterpriseConfig.enableTrustOnFirstUse(true);
+        }
+
+        final WifiConfiguration wifiConfiguration = new WifiConfiguration();
+        wifiConfiguration.SSID = addQuotation(ssid);
+        wifiConfiguration.hiddenSSID = hiddenSsid;
+        wifiConfiguration.networkId = WifiConfiguration.INVALID_NETWORK_ID;
+        wifiConfiguration.setSecurityParams(WifiConfiguration.SECURITY_TYPE_EAP);
+        wifiConfiguration.enterpriseConfig = enterpriseConfig;
+        return wifiConfiguration;
+    }
+
+    private static int parseEapMethod(String eapMethod) {
+        if (EAP_METHOD_PEAP.equals(eapMethod)) {
+            return WifiEnterpriseConfig.Eap.PEAP;
+        } else if (EAP_METHOD_TTLS.equals(eapMethod)) {
+            return WifiEnterpriseConfig.Eap.TTLS;
+        } else if (EAP_METHOD_PWD.equals(eapMethod)) {
+            return WifiEnterpriseConfig.Eap.PWD;
+        }
+        throw new IllegalArgumentException("Unsupported EAP method");
+    }
+
+    private static int parsePhase2Method(String phase2Method) {
+        if (TextUtils.isEmpty(phase2Method) || PHASE2_METHOD_NONE.equals(phase2Method)) {
+            return WifiEnterpriseConfig.Phase2.NONE;
+        } else if (PHASE2_METHOD_PAP.equals(phase2Method)) {
+            return WifiEnterpriseConfig.Phase2.PAP;
+        } else if (PHASE2_METHOD_MSCHAP.equals(phase2Method)) {
+            return WifiEnterpriseConfig.Phase2.MSCHAP;
+        } else if (PHASE2_METHOD_MSCHAPV2.equals(phase2Method)) {
+            return WifiEnterpriseConfig.Phase2.MSCHAPV2;
+        } else if (PHASE2_METHOD_GTC.equals(phase2Method)) {
+            return WifiEnterpriseConfig.Phase2.GTC;
+        }
+        throw new IllegalArgumentException("Unsupported phase 2 method");
     }
 }

@@ -283,11 +283,148 @@ public class WifiUriParserTest {
                 () -> WifiUriParser.parseUri("WIFI: S:xx; T:SAE;   P:"));
         // Unsupported enterprise security
         assertThrows(IllegalArgumentException.class,
-                () -> WifiUriParser.parseUri(
-                        "WIFI:T:WPA2-EAP;S:xx;E:PEAP;PH2:MSCHAPV2;I:user;P:password;;"));
-        assertThrows(IllegalArgumentException.class,
                 () -> WifiUriParser.parseUri("WIFI:T:WPA-EAP;S:xx;I:user;P:password;;"));
         assertThrows(IllegalArgumentException.class,
                 () -> WifiUriParser.parseUri("WIFI:T:WPA3-EAP;S:xx;I:user;P:password;;"));
+    }
+
+    private void verifyZxEnterpriseParsing(
+            UriParserResults uri,
+            String expectedSsid,
+            int expectedEapMethod,
+            int expectedPhase2Method,
+            String expectedIdentity,
+            String expectedAnonymousIdentity,
+            String expectedPassword,
+            boolean expectedTrustOnFirstUse,
+            boolean expectedHiddenSsid) {
+        assertNotNull(uri);
+        assertEquals(UriParserResults.URI_SCHEME_ZXING_WIFI_NETWORK_CONFIG, uri.getUriScheme());
+        assertNull(uri.getPublicKey());
+        assertNull(uri.getInformation());
+        WifiConfiguration config = uri.getWifiConfiguration();
+        assertNotNull(config);
+        assertThat(config.SSID).isEqualTo(expectedSsid);
+        assertThat(config.hiddenSSID).isEqualTo(expectedHiddenSsid);
+        assertEquals(
+                ImmutableList.of(SecurityParams.createSecurityParamsBySecurityType(
+                        WifiConfiguration.SECURITY_TYPE_EAP)),
+                config.getSecurityParamsList());
+        assertNull(config.preSharedKey);
+        WifiEnterpriseConfig enterpriseConfig = config.enterpriseConfig;
+        assertThat(enterpriseConfig.getEapMethod()).isEqualTo(expectedEapMethod);
+        assertThat(enterpriseConfig.getPhase2Method()).isEqualTo(expectedPhase2Method);
+        assertThat(enterpriseConfig.getIdentity()).isEqualTo(expectedIdentity);
+        assertThat(enterpriseConfig.getAnonymousIdentity()).isEqualTo(expectedAnonymousIdentity);
+        assertThat(enterpriseConfig.getPassword()).isEqualTo(expectedPassword);
+        assertThat(enterpriseConfig.isTrustOnFirstUseEnabled()).isEqualTo(expectedTrustOnFirstUse);
+    }
+
+    @Test
+    public void testZxEnterpriseParsing() {
+        ExtendedMockito.when(WifiUriParser.mockableIsFlagNewUriParsingForEscapeCharacterEnabled())
+                .thenReturn(false);
+        testZxEnterpriseParsing(false);
+        ExtendedMockito.when(WifiUriParser.mockableIsFlagNewUriParsingForEscapeCharacterEnabled())
+                .thenReturn(true);
+        testZxEnterpriseParsing(true);
+    }
+
+    private void testZxEnterpriseParsing(boolean isNewParserSupported) {
+        // PEAP with all the fields.
+        verifyZxEnterpriseParsing(
+                WifiUriParser.parseUri(
+                        "WIFI:T:WPA2-EAP;S:my network;E:PEAP;PH2:MSCHAPV2;A:anon;I:user;P:pass;;"),
+                "\"my network\"",
+                WifiEnterpriseConfig.Eap.PEAP,
+                WifiEnterpriseConfig.Phase2.MSCHAPV2,
+                "user",
+                "anon",
+                "pass",
+                true /* expectedTrustOnFirstUse */,
+                false /* expectedHiddenSsid */);
+        // TTLS, fields in another order, hidden SSID, no anonymous identity.
+        verifyZxEnterpriseParsing(
+                WifiUriParser.parseUri(
+                        "WIFI:P:pass;I:user;H:true;PH2:PAP;E:TTLS;S:xx;T:WPA2-EAP;;"),
+                "\"xx\"",
+                WifiEnterpriseConfig.Eap.TTLS,
+                WifiEnterpriseConfig.Phase2.PAP,
+                "user",
+                "",
+                "pass",
+                true /* expectedTrustOnFirstUse */,
+                true /* expectedHiddenSsid */);
+        // No phase 2 method.
+        verifyZxEnterpriseParsing(
+                WifiUriParser.parseUri("WIFI:T:WPA2-EAP;S:xx;E:PEAP;I:user;P:pass;;"),
+                "\"xx\"",
+                WifiEnterpriseConfig.Eap.PEAP,
+                WifiEnterpriseConfig.Phase2.NONE,
+                "user",
+                "",
+                "pass",
+                true /* expectedTrustOnFirstUse */,
+                false /* expectedHiddenSsid */);
+        // Legacy usage of "H:" as the phase 2 method.
+        verifyZxEnterpriseParsing(
+                WifiUriParser.parseUri("WIFI:T:WPA2-EAP;S:xx;E:TTLS;H:GTC;I:user;P:pass;;"),
+                "\"xx\"",
+                WifiEnterpriseConfig.Eap.TTLS,
+                WifiEnterpriseConfig.Phase2.GTC,
+                "user",
+                "",
+                "pass",
+                true /* expectedTrustOnFirstUse */,
+                false /* expectedHiddenSsid */);
+        // PWD doesn't use a server certificate nor a phase 2 method.
+        verifyZxEnterpriseParsing(
+                WifiUriParser.parseUri(
+                        "WIFI:T:WPA2-EAP;S:xx;E:PWD;PH2:MSCHAPV2;I:user;P:pass;;"),
+                "\"xx\"",
+                WifiEnterpriseConfig.Eap.PWD,
+                WifiEnterpriseConfig.Phase2.NONE,
+                "user",
+                "",
+                "pass",
+                false /* expectedTrustOnFirstUse */,
+                false /* expectedHiddenSsid */);
+        // Escaped characters in the identity and the password.
+        verifyZxEnterpriseParsing(
+                WifiUriParser.parseUri(
+                        "WIFI:T:WPA2-EAP;S:xx;E:PEAP;I:user\\;name;P:pa\\;ss;;"),
+                "\"xx\"",
+                WifiEnterpriseConfig.Eap.PEAP,
+                WifiEnterpriseConfig.Phase2.NONE,
+                "user;name",
+                "",
+                "pa;ss",
+                true /* expectedTrustOnFirstUse */,
+                false /* expectedHiddenSsid */);
+    }
+
+    @Test
+    public void testInvalidZxEnterpriseParsing() {
+        // No EAP method
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA2-EAP;S:xx;I:user;P:pass;;"));
+        // EAP methods which can't be configured with an identity and a password
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA2-EAP;S:xx;E:TLS;I:user;P:pass;;"));
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA2-EAP;S:xx;E:NONE;I:user;P:pass;;"));
+        // Unknown phase 2 method
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri(
+                        "WIFI:T:WPA2-EAP;S:xx;E:PEAP;PH2:UNKNOWN;I:user;P:pass;;"));
+        // No identity
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA2-EAP;S:xx;E:PEAP;P:pass;;"));
+        // No password
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA2-EAP;S:xx;E:PEAP;I:user;;"));
+        // No SSID
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA2-EAP;E:PEAP;I:user;P:pass;;"));
     }
 }
