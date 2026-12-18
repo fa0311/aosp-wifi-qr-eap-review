@@ -281,5 +281,13 @@ public class WifiUriParserTest {
         // Empty passphrase
         assertThrows(IllegalArgumentException.class,
                 () -> WifiUriParser.parseUri("WIFI: S:xx; T:SAE;   P:"));
+        // Unsupported enterprise security
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri(
+                        "WIFI:T:WPA2-EAP;S:xx;E:PEAP;PH2:MSCHAPV2;I:user;P:password;;"));
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA-EAP;S:xx;I:user;P:password;;"));
+        assertThrows(IllegalArgumentException.class,
+                () -> WifiUriParser.parseUri("WIFI:T:WPA3-EAP;S:xx;I:user;P:password;;"));
     }
 }
